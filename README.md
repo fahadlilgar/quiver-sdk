@@ -1,17 +1,17 @@
-# @quiver/sdk
+# @quiverdepin/sdk
 
 Minimal JavaScript/TypeScript SDK for **Quiver** — best-path routing for decentralized GPU compute on Solana.
 One call routes your job to the cheapest provider, escrows payment on-chain, and gives you an endpoint to
 the running container — no accounts on multiple GPU networks required.
 
 ```bash
-npm install @quiver/sdk @solana/web3.js
+npm install @quiverdepin/sdk @solana/web3.js
 ```
 
 ## Quick start
 
 ```ts
-import { QuiverClient } from "@quiver/sdk";
+import { QuiverClient } from "@quiverdepin/sdk";
 import { Keypair } from "@solana/web3.js";
 
 const quiver = new QuiverClient({ baseUrl: "https://api.quiver.example" });
