@@ -15,9 +15,13 @@ export interface QuiverClientOptions {
   token?: string;
   /** Кастомный fetch (для Node < 18 или тестов). По умолчанию глобальный fetch. */
   fetch?: typeof fetch;
+  /** Таймаут одного запроса в мс (по умолчанию 30000). */
+  timeoutMs?: number;
+  /** Сколько раз повторять идемпотентные (GET) запросы при сбоях сети / 429 / 5xx (по умолчанию 2). */
+  retries?: number;
 }
 
-/** Ошибка ответа API: несёт HTTP-код и тело. */
+/** Ошибка ответа API: несёт HTTP-код и тело. status=0 — сетевой сбой/таймаут. */
 export class QuiverApiError extends Error {
   constructor(
     public status: number,
@@ -33,11 +37,15 @@ export class QuiverClient {
   private baseUrl: string;
   private token?: string;
   private fetchImpl: typeof fetch;
+  private timeoutMs: number;
+  private retries: number;
 
   constructor(opts: QuiverClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/$/, '');
     this.token = opts.token;
     this.fetchImpl = opts.fetch ?? globalThis.fetch;
+    this.timeoutMs = opts.timeoutMs ?? 30_000;
+    this.retries = Math.max(0, opts.retries ?? 2);
     if (!this.fetchImpl) {
       throw new Error('fetch недоступен — передайте opts.fetch (Node < 18)');
     }
@@ -48,21 +56,64 @@ export class QuiverClient {
     this.token = token;
   }
 
+  private delay(ms: number): Promise<void> {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  /** Экспоненциальный backoff с джиттером (200ms, 400ms, ... ≤ 2s). */
+  private backoff(attempt: number): Promise<void> {
+    const ms = Math.min(2_000, 200 * 2 ** attempt) + Math.floor(Math.random() * 100);
+    return this.delay(ms);
+  }
+
   private async req<T>(path: string, init?: RequestInit): Promise<T> {
-    const res = await this.fetchImpl(this.baseUrl + path, {
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
-        ...(init?.headers ?? {}),
-      },
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const msg = (data as any)?.error ?? res.statusText;
-      throw new QuiverApiError(res.status, msg, data);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    // Авто-ретраи только для идемпотентных чтений (GET), чтобы не задвоить запись.
+    const maxAttempts = method === 'GET' ? this.retries + 1 : 1;
+    let lastErr: unknown;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const res = await this.fetchImpl(this.baseUrl + path, {
+          ...init,
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+            ...(init?.headers ?? {}),
+          },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const transient = res.status === 429 || res.status >= 500;
+          if (transient && attempt < maxAttempts - 1) {
+            lastErr = new QuiverApiError(res.status, (data as any)?.error ?? res.statusText, data);
+            await this.backoff(attempt);
+            continue;
+          }
+          throw new QuiverApiError(res.status, (data as any)?.error ?? res.statusText, data);
+        }
+        return data as T;
+      } catch (err) {
+        if (err instanceof QuiverApiError) throw err;
+        // Сетевой сбой или таймаут (AbortError) — повторяем, если попытки остались.
+        const isAbort = (err as { name?: string })?.name === 'AbortError';
+        lastErr = isAbort
+          ? new QuiverApiError(0, `Запрос превысил таймаут ${this.timeoutMs}ms`, undefined)
+          : new QuiverApiError(0, (err as Error)?.message ?? 'network error', undefined);
+        if (attempt < maxAttempts - 1) {
+          await this.backoff(attempt);
+          continue;
+        }
+        throw lastErr;
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    return data as T;
+    // недостижимо, но для типов:
+    throw lastErr ?? new QuiverApiError(0, 'request failed');
   }
 
   private qs(params: Record<string, string | undefined>): string {
