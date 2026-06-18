@@ -1,0 +1,31 @@
+{
+  "name": "@quiver/sdk",
+  "version": "0.1.0",
+  "description": "Quiver routing layer SDK — best-path routing for decentralized GPU compute.",
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "keywords": [
+    "quiver",
+    "gpu",
+    "depin",
+    "solana",
+    "routing"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@solana/web3.js": "^1.95.2"
+  },
+  "peerDependencies": {},
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "@types/node": "^20.0.0"
+  }
+}
