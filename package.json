@@ -1,6 +1,6 @@
 {
   "name": "@quiverdepin/sdk",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "description": "Quiver routing layer SDK \u2014 best-path routing for decentralized GPU compute.",
   "type": "module",
   "main": "dist/index.js",

@@ -1,7 +1,7 @@
 import type {
   RouteRequest, RouteResult, IndexFilters, IndexResponse, StatsResponse,
   Proposal, ProposalStatus, VoteChoice, NonceResponse,
-  SubmitJobSpec, SubmitResult, JobStatus,
+  SubmitJobSpec, SubmitResult, JobStatus, HealthResponse,
 } from './types';
 import type { Keypair, Commitment } from '@solana/web3.js';
 import { depositOnChain, usdToLamports, randomJobId } from './onchain';
@@ -72,6 +72,30 @@ export class QuiverClient {
     return `?${sp.toString()}`;
   }
 
+  /**
+   * Validate a route/job spec locally and fail fast with a clear error before
+   * hitting the network — catches the most common mistakes (missing gpuClass,
+   * non-positive duration, out-of-range reliability or port).
+   */
+  private validateSpec(spec: RouteRequest | SubmitJobSpec): void {
+    if (!spec || typeof spec !== 'object') {
+      throw new QuiverApiError(0, 'spec is required');
+    }
+    if (!spec.gpuClass || typeof spec.gpuClass !== 'string') {
+      throw new QuiverApiError(0, 'spec.gpuClass is required (e.g. "H100")');
+    }
+    if (typeof spec.durationHours !== 'number' || !(spec.durationHours > 0)) {
+      throw new QuiverApiError(0, 'spec.durationHours must be a number greater than 0');
+    }
+    if (spec.reliabilityFloor != null && (spec.reliabilityFloor < 0 || spec.reliabilityFloor > 1)) {
+      throw new QuiverApiError(0, 'spec.reliabilityFloor must be between 0 and 1');
+    }
+    const port = (spec as SubmitJobSpec).port;
+    if (port != null && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+      throw new QuiverApiError(0, 'spec.port must be an integer between 1 and 65535');
+    }
+  }
+
   // ── Прайс-индекс и роутинг ──
 
   /** Текущий нормализованный индекс цен (с опциональными фильтрами). */
@@ -86,12 +110,45 @@ export class QuiverClient {
 
   /** Лучший одиночный маршрут под запрос (квота, не запуск job'а). */
   route(req: RouteRequest): Promise<RouteResult> {
+    this.validateSpec(req);
     return this.req<RouteResult>('/route', { method: 'POST', body: JSON.stringify(req) });
   }
 
   /** Топ-N маршрутов (альтернативы для UI). */
   routeTop(req: RouteRequest, limit = 5): Promise<{ count: number; results: RouteResult[] }> {
+    this.validateSpec(req);
     return this.req('/route/top', { method: 'POST', body: JSON.stringify({ ...req, limit }) });
+  }
+
+  // ── Health & cost estimation ──
+
+  /** Liveness/health of the Quiver backend (offer count + last index update). */
+  health(): Promise<HealthResponse> {
+    return this.req<HealthResponse>('/health');
+  }
+
+  /**
+   * Estimate a job's cost WITHOUT escrowing anything on-chain. Routes the spec
+   * to the best provider and returns a clean cost breakdown — handy for showing
+   * a price preview before the user commits funds.
+   */
+  async estimateCost(spec: RouteRequest): Promise<{
+    provider: string;
+    gpuClass: string;
+    region: string;
+    pricePerHourUsd: number;
+    durationHours: number;
+    estimatedTotalUsd: number;
+  }> {
+    const { offer, estimatedTotalUsd } = await this.route(spec);
+    return {
+      provider: offer.source,
+      gpuClass: offer.gpuClass,
+      region: offer.region,
+      pricePerHourUsd: offer.pricePerHourUsd,
+      durationHours: spec.durationHours,
+      estimatedTotalUsd,
+    };
   }
 
   // ── Авторизация (вход по подписи кошелька) ──

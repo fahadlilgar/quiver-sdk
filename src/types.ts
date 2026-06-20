@@ -65,6 +65,12 @@ export interface StatsResponse {
   cheapestOffers: NormalizedOffer[];
 }
 
+export interface HealthResponse {
+  status: string;
+  offersCount: number;
+  lastUpdated: string | null;
+}
+
 // Governance
 export type ProposalStatus = 'active' | 'passed' | 'rejected';
 export type VoteChoice = 'for' | 'against';
