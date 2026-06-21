@@ -94,6 +94,43 @@ export class QuiverClient {
     return this.req('/route/top', { method: 'POST', body: JSON.stringify({ ...req, limit }) });
   }
 
+  /**
+   * Compare every candidate route for a spec and quantify how much the best
+   * path saves vs. the most expensive option — the core "best-path routing"
+   * value of Quiver, in a single call. Results are sorted cheapest-first.
+   */
+  async compareProviders(req: RouteRequest, limit = 5): Promise<{
+    best: RouteResult;
+    alternatives: RouteResult[];
+    cheapestUsd: number;
+    mostExpensiveUsd: number;
+    savingsUsd: number;
+    savingsPct: number;
+  }> {
+    if (!req?.gpuClass || !(req.durationHours > 0)) {
+      throw new QuiverApiError(0, 'compareProviders: gpuClass and durationHours (> 0) are required');
+    }
+    const { results } = await this.routeTop(req, limit);
+    if (!results.length) {
+      throw new QuiverApiError(404, 'No routes found for the given spec');
+    }
+    const sorted = [...results].sort((a, b) => a.estimatedTotalUsd - b.estimatedTotalUsd);
+    const cheapestUsd = sorted[0].estimatedTotalUsd;
+    const mostExpensiveUsd = sorted[sorted.length - 1].estimatedTotalUsd;
+    const savingsUsd = Number((mostExpensiveUsd - cheapestUsd).toFixed(6));
+    const savingsPct = mostExpensiveUsd > 0
+      ? Number((((mostExpensiveUsd - cheapestUsd) / mostExpensiveUsd) * 100).toFixed(2))
+      : 0;
+    return {
+      best: sorted[0],
+      alternatives: sorted.slice(1),
+      cheapestUsd,
+      mostExpensiveUsd,
+      savingsUsd,
+      savingsPct,
+    };
+  }
+
   // ── Авторизация (вход по подписи кошелька) ──
 
   /** Запросить nonce + текст сообщения для подписи. */
@@ -193,6 +230,27 @@ export class QuiverClient {
   /** Build the public Quiver endpoint URL for a job (proxied to the GPU container). */
   endpoint(jobId: string): string {
     return `${this.baseUrl}/gpu/${encodeURIComponent(jobId)}/`;
+  }
+
+  // ── OpenAI-compatible inference ──
+
+  /**
+   * OpenAI-compatible base URL for a job's inference container, proxied through
+   * Quiver. Point any OpenAI client / agent (Hermes, etc.) at this — chat
+   * completions, streaming, tool/function calling and model discovery all work.
+   */
+  inferenceUrl(jobId: string): string {
+    return `${this.baseUrl}/gpu/${encodeURIComponent(jobId)}/v1`;
+  }
+
+  /**
+   * Ready-to-use OpenAI config for a job — drop straight into the OpenAI SDK or
+   * any agent framework: only `baseURL` + `apiKey` change, nothing else.
+   *
+   *   const openai = new OpenAI(quiver.openaiConfig(jobId));
+   */
+  openaiConfig(jobId: string, apiKey = "quiver"): { baseURL: string; apiKey: string } {
+    return { baseURL: this.inferenceUrl(jobId), apiKey };
   }
 }
 
