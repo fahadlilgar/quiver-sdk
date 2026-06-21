@@ -1,0 +1,39 @@
+{
+  "name": "@quiverdepin/mcp",
+  "version": "0.1.0",
+  "description": "Model Context Protocol server for Quiver — gives any AI agent the live GPU price index, best-path routing, provider comparison and cost estimates.",
+  "type": "module",
+  "bin": {
+    "quiver-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "quiver",
+    "mcp",
+    "model-context-protocol",
+    "gpu",
+    "depin",
+    "solana",
+    "agents"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "@types/node": "^20.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
